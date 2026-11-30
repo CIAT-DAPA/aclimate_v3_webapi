@@ -178,6 +178,7 @@ def get_point_data_from_coordinates(
             "total_results": len(all_results),
             "data": all_results,
         }
+    
 
     except HTTPException:
         raise
