@@ -173,3 +173,46 @@ def test_point_data_returns_422_for_invalid_dates(overrides):
 
     assert response.status_code == 422
     mock_download.assert_not_called()
+
+
+# ---------- Endpoint: no raster vs no value ----------
+
+def test_point_data_returns_404_when_geoserver_has_no_raster_for_the_range():
+    with patch(DOWNLOAD_RASTER, side_effect=lambda w, s, t, session=None: (t, None)):
+        response = client.post("/geoserver/point-data", json=_request_body())
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == (
+        "No raster found in GeoServer for workspace 'climate_historical_climatology', "
+        "store 'climate_historical_climatology_ni_prec' and temporality 'climatology' between 01 and 03"
+    )
+
+
+def test_point_data_returns_empty_list_when_point_is_outside_the_rasters():
+    # The rasters exist, but the coordinate is outside their extent
+    with patch(DOWNLOAD_RASTER, side_effect=_fake_download):
+        response = client.post("/geoserver/point-data", json=_request_body(coordinates=[[10.0, 10.0]]))
+
+    assert response.status_code == 200
+    assert response.json() == {"total_results": 0, "data": []}
+
+
+def test_point_data_returns_empty_list_when_point_has_no_valid_value():
+    # The rasters exist, but every pixel is nodata
+    with patch(DOWNLOAD_RASTER, side_effect=lambda w, s, t, session=None: (t, _build_geotiff(-9999.0))):
+        response = client.post("/geoserver/point-data", json=_request_body())
+
+    assert response.status_code == 200
+    assert response.json() == {"total_results": 0, "data": []}
+
+
+def test_point_data_skips_dates_without_raster_when_others_have_data():
+    def download_only_february(workspace, store, time_subset, session=None):
+        """Simulate GeoServer having only the raster of February."""
+        return time_subset, _build_geotiff(2.0) if "-02-01" in time_subset else None
+
+    with patch(DOWNLOAD_RASTER, side_effect=download_only_february):
+        response = client.post("/geoserver/point-data", json=_request_body())
+
+    assert response.status_code == 200
+    assert response.json()["data"] == [{"coordinate": POINT, "date": "02", "value": 2.0}]
