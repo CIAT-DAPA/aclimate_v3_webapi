@@ -63,6 +63,7 @@ pipeline {
                             source /opt/anaconda3/etc/profile.d/conda.sh
                             conda activate /home/scalderon/.conda/envs/aclimate_v3_api
                             fuser -k 3002/tcp || true
+                            rm /var/www/aclimate/aclimate_v3_api/aclimate_v3_webapi/api.log
                             nohup uvicorn main:app --host 0.0.0.0 --port 3002 > /var/www/aclimate/aclimate_v3_api/aclimate_v3_webapi/api.log 2>&1 &
                         """
                     } catch (Exception e) {

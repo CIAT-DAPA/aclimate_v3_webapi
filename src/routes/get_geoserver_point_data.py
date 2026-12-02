@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Query, HTTPException
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from datetime import date, timedelta
 import requests
 import numpy as np
@@ -26,10 +26,18 @@ logger = logging.getLogger(__name__)
 
 
 def process_date_data(date_info: Dict, coordinates: List[List[float]],
-                      workspace: str, store: str) -> List[PointDataResult]:
+                      workspace: str, store: str) -> Optional[List[PointDataResult]]:
     """
     Process data for a specific date and return results for all coordinates.
     Uses the shared GeoServer session for connection pooling.
+
+    - date_info: Dict with "date", "date_str" and "time_subset" of the date to process.
+    - coordinates: List of coordinates [[lon, lat], ...].
+    - workspace: Geoserver workspace.
+    - store: Geoserver store/mosaic.
+
+    Returns the list of values found (empty when no coordinate has a valid value),
+    or None when GeoServer did not return a raster for the date.
     """
     results = []
     current_date, date_str, time_subset = date_info['date'], date_info['date_str'], date_info['time_subset']
@@ -38,9 +46,10 @@ def process_date_data(date_info: Dict, coordinates: List[List[float]],
     session = get_geoserver_session()
     _, raster_bytes = download_raster(workspace, store, time_subset, session)
 
+    # GeoServer has no raster for this date (or the download failed)
     if raster_bytes is None:
         logger.warning("No data available for date %s", date_str)
-        return results
+        return None
 
     try:
         # Process the raster and extract values for each coordinate
@@ -99,7 +108,23 @@ def process_date_data(date_info: Dict, coordinates: List[List[float]],
     return results
 
 
-@router.post("/point-data", response_model=PointDataResponse)
+@router.post(
+    "/point-data",
+    response_model=PointDataResponse,
+    responses={
+        404: {
+            "description": "GeoServer has no raster for the workspace, store and range requested",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "No raster found in GeoServer for workspace 'aclimate', store 'precipitation' "
+                                  "and temporality 'daily' between 2024-01-01 and 2024-01-31"
+                    }
+                }
+            }
+        }
+    },
+)
 def get_point_data_from_coordinates(
     request: PointDataRequest
 ):
@@ -150,6 +175,8 @@ def get_point_data_from_coordinates(
 
         # Process dates in parallel
         all_results = []
+        # Number of dates for which GeoServer returned a raster
+        rasters_found = 0
         with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
             # Submit all tasks
             future_to_date = {
@@ -166,10 +193,27 @@ def get_point_data_from_coordinates(
             for future in as_completed(future_to_date):
                 try:
                     results = future.result()
-                    all_results.extend(results)
                 except Exception as exc:
                     logger.error("Error processing date: %s", exc)
                     continue
+                # None means GeoServer had no raster for that date
+                if results is None:
+                    continue
+                rasters_found += 1
+                all_results.extend(results)
+
+        # GeoServer did not return any raster of the range: the workspace, the store or the
+        # dates are wrong. An empty list is only returned when rasters exist but the
+        # coordinates have no valid value in them.
+        if rasters_found == 0:
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    f"No raster found in GeoServer for workspace '{request.workspace}', "
+                    f"store '{request.store}' and temporality '{request.temporality}' "
+                    f"between {dates_to_process[0]['date_str']} and {dates_to_process[-1]['date_str']}"
+                ),
+            )
 
         # Sort results chronologically by date
         all_results.sort(key=lambda x: x.date)
