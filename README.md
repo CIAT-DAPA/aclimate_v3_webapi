@@ -96,6 +96,7 @@ search (default `100`).
 ```bash
 cd src
 uv run uvicorn main:app --reload
+uv run uvicorn main:app --reload --host 0.0.0.0 --port 3000
 ```
 
 ## 🧪 Run the tests
@@ -217,6 +218,11 @@ range is given in months (`"01"` to `"12"`) and each result is identified by its
 ```
 
 Sending a full date with `climatology`, or a month with any other temporality, answers `422`.
+
+When GeoServer has no raster at all for the workspace, store and range requested, the endpoint
+answers `404` with the workspace, store, temporality and range it looked for (the workspace, the
+store or the dates are wrong). An empty list (`"total_results": 0`) means the rasters exist but the
+coordinates are outside them or over pixels without data.
 
 > The climatology rasters are requested to GeoServer with the reference year `2000`
 > (`2000-01-01`, `2000-02-01`, ...). The place to change when the mosaics are published only by
