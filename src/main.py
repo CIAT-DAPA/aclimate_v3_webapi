@@ -31,6 +31,7 @@ from routes.get_geoserver_point_data import router as get_geoserver_point_data_r
 from routes.get_geoserver_raster import router as get_geoserver_raster_router
 from routes.get_geoserver_polygon_data import router as get_geoserver_polygon_data_router
 from routes.get_geoserver_admin_areas import router as get_geoserver_admin_areas_router
+from routes.get_geoserver_styles_layers import router as get_geoserver_styles_layers_router
 # Periods route
 from routes.get_available_periods import router as get_available_periods_router
 # Country climate measures route
@@ -95,6 +96,7 @@ app.include_router(get_geoserver_point_data_router, dependencies=_auth)
 app.include_router(get_geoserver_raster_router, dependencies=_auth)
 app.include_router(get_geoserver_polygon_data_router, dependencies=_auth)
 app.include_router(get_geoserver_admin_areas_router, dependencies=_auth)
+app.include_router(get_geoserver_styles_layers_router, dependencies=_auth)
 
 # Periods router
 app.include_router(get_available_periods_router, dependencies=_auth)
