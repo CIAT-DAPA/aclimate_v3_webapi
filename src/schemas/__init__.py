@@ -13,6 +13,7 @@ from schemas.mng import CountryIndicator, CountryClimateMeasure, IndicatorCatego
 from schemas.geoserver import (
     Coordinate, PointDataRequest, PointDataResult, PointDataResponse,
     PolygonDataRequest, AdminAreaLayer,
+    ColorMapEntry, LayerStyle, LayerStylesResponse,
     ClipGeoserverSource, ClipConfig, RasterExportRequest,
 )
 from schemas.auth import (
@@ -40,6 +41,7 @@ __all__ = [
     # geoserver
     "Coordinate", "PointDataRequest", "PointDataResult",
     "PointDataResponse", "PolygonDataRequest", "AdminAreaLayer",
+    "ColorMapEntry", "LayerStyle", "LayerStylesResponse",
     "ClipGeoserverSource", "ClipConfig",
     "RasterExportRequest",
     # auth

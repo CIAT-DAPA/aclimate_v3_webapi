@@ -9,6 +9,7 @@ Centralizes:
 - Adaptive date limits based on temporality
 - Structured logging
 - WFS access to vector layers (layer list, text attributes and feature search)
+- WMS access to the styles of a layer (names and color maps)
 """
 
 import logging
@@ -54,6 +55,8 @@ WFS_VERSION = "2.0.0"
 # CRS of the returned features. The short "EPSG:4326" form makes GeoServer
 # answer with longitude/latitude axis order, as GeoJSON requires.
 WFS_OUTPUT_CRS = "EPSG:4326"
+# WMS version used to read the styles of a layer
+WMS_VERSION = "1.1.1"
 # Seconds the list of layers of a workspace is kept in memory
 WFS_LAYERS_CACHE_TTL = 300
 
@@ -447,3 +450,179 @@ def get_wfs_features(workspace: str, layer: str, cql_filter: Optional[str] = Non
         logger.error("GetFeature did not return GeoJSON for layer=%s: %s", layer, resp.text[:300])
         raise GeoServerRequestError(f"GeoServer did not return GeoJSON: {e}")
     return data
+
+
+# ---------- WMS (styles of a layer) ----------
+class GeoServerLayerNotFoundError(GeoServerRequestError):
+    """Raised when the requested workspace or layer does not exist in GeoServer."""
+
+
+def _xml_local_name(tag: str) -> str:
+    """Return an XML tag without its namespace ("{ns}ColorMap" -> "ColorMap")."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _xml_child_text(element: ET.Element, name: str) -> Optional[str]:
+    """
+    Return the text of the first direct child of an XML element with the given local name.
+
+    - element: Parent XML element.
+    - name: Local name of the child (without namespace).
+
+    Returns None when the child does not exist or has no text.
+    """
+    # Look only at the direct children of the element
+    for child in element:
+        # The first child with that name and some text is the answer
+        if _xml_local_name(child.tag) == name and child.text and child.text.strip():
+            return child.text.strip()
+    return None
+
+
+def _to_float(value: Optional[str]) -> Optional[float]:
+    """
+    Convert a text to float.
+
+    - value: Text to convert (may be None).
+
+    Returns None when the value is missing or is not a number (e.g. an SLD expression).
+    """
+    # Missing attributes have no numeric value
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def build_wms_url(workspace: str, params: Dict[str, Any]) -> str:
+    """
+    Build a WMS URL for a workspace.
+
+    - workspace: GeoServer workspace that owns the layers.
+    - params: WMS query parameters (request, layers, ...).
+      "service" and "version" are added automatically.
+    """
+    query = {"service": "WMS", "version": WMS_VERSION}
+    query.update(params)
+    return f"{get_geoserver_url()}{workspace}/wms?" + urlencode(query)
+
+
+def parse_sld_styles(sld_content: bytes) -> List[Dict[str, Any]]:
+    """
+    Read the styles of a layer from an SLD document (the answer of a WMS GetStyles request).
+
+    - sld_content: SLD (StyledLayerDescriptor) XML document.
+
+    Returns one dict per style with:
+        - "name": Style name.
+        - "title": Style title (None when the style has no title).
+        - "is_default": True for the default style of the layer.
+        - "color_map_type": Type of the color map ("ramp", "intervals" or "values").
+          None when the style has no color map.
+        - "color_map": List of entries {"color", "quantity", "label", "opacity"},
+          empty when the style has no color map (e.g. vector styles).
+
+    Raises GeoServerLayerNotFoundError when GeoServer reports that the layer does not exist
+    and GeoServerRequestError when the document is not a valid SLD.
+    """
+    try:
+        root = ET.fromstring(sld_content)
+    except ET.ParseError as e:
+        raise GeoServerRequestError(f"Invalid styles document returned by GeoServer: {e}")
+
+    # GeoServer reports WMS errors as a ServiceExceptionReport document with status 200
+    if _xml_local_name(root.tag) == "ServiceExceptionReport":
+        messages = []
+        layer_not_found = False
+        # Collect the message and the code of every reported exception
+        for element in root.iter():
+            # Only ServiceException elements carry the error detail
+            if _xml_local_name(element.tag) != "ServiceException":
+                continue
+            message = (element.text or "").strip()
+            messages.append(message)
+            code = element.attrib.get("code", "")
+            # LayerNotDefined (or a "could not find layer" message) means the layer does not exist
+            if code == "LayerNotDefined" or "could not find layer" in message.lower():
+                layer_not_found = True
+        detail = "; ".join(m for m in messages if m) or "unknown error"
+        # A missing layer is reported with its own error so the caller can answer 404
+        if layer_not_found:
+            raise GeoServerLayerNotFoundError(detail)
+        raise GeoServerRequestError(f"GeoServer WMS error: {detail}")
+
+    # Any other root element is not a styles document
+    if _xml_local_name(root.tag) != "StyledLayerDescriptor":
+        raise GeoServerRequestError("GeoServer did not return a styles document (SLD)")
+
+    styles = []
+    # Every UserStyle element of the document is one style of the layer
+    for element in root.iter():
+        if _xml_local_name(element.tag) != "UserStyle":
+            continue
+
+        color_map_type = None
+        color_map = []
+        # Look for the color map of the style (raster styles define it in a RasterSymbolizer)
+        for descendant in element.iter():
+            if _xml_local_name(descendant.tag) != "ColorMap":
+                continue
+            # SLD uses "ramp" when the type attribute is not set
+            color_map_type = descendant.attrib.get("type", "ramp")
+            # Each ColorMapEntry is one break of the color map
+            for entry in descendant:
+                # Skip anything that is not an entry with a color
+                if _xml_local_name(entry.tag) != "ColorMapEntry" or not entry.attrib.get("color"):
+                    continue
+                color_map.append({
+                    "color": entry.attrib["color"],
+                    "quantity": _to_float(entry.attrib.get("quantity")),
+                    "label": entry.attrib.get("label"),
+                    "opacity": _to_float(entry.attrib.get("opacity")),
+                })
+            # Only the first color map of a style is used
+            break
+
+        styles.append({
+            "name": _xml_child_text(element, "Name"),
+            "title": _xml_child_text(element, "Title"),
+            # IsDefault is "1" or "true" for the default style of the layer
+            "is_default": (_xml_child_text(element, "IsDefault") or "").lower() in ("1", "true"),
+            "color_map_type": color_map_type,
+            "color_map": color_map,
+        })
+
+    return styles
+
+
+def get_wms_layer_styles(workspace: str, layer: str,
+                         session: Optional[requests.Session] = None) -> List[Dict[str, Any]]:
+    """
+    Get the styles associated with a layer, using a WMS GetStyles request.
+
+    - workspace: GeoServer workspace that owns the layer.
+    - layer: Layer name without workspace prefix (the store/mosaic name for rasters).
+    - session: Optional requests session (defaults to the thread-local one).
+
+    Returns the list of styles as described in parse_sld_styles.
+    Raises GeoServerLayerNotFoundError when the workspace or the layer does not exist
+    and GeoServerRequestError when GeoServer cannot be reached or answers with an error.
+    """
+    url = build_wms_url(workspace, {"request": "GetStyles", "layers": f"{workspace}:{layer}"})
+    # Reuse the thread-local session when the caller does not provide one
+    if session is None:
+        session = get_geoserver_session()
+
+    try:
+        resp = session.get(url, timeout=DEFAULT_TIMEOUT)
+        # GeoServer answers 404 when the workspace of the URL does not exist
+        if resp.status_code == 404:
+            raise GeoServerLayerNotFoundError(f"Workspace '{workspace}' not found in GeoServer")
+        resp.raise_for_status()
+    except requests.exceptions.RequestException as e:
+        logger.error("WMS GetStyles failed (workspace=%s, layer=%s): %s", workspace, layer, e)
+        raise GeoServerRequestError(f"GeoServer WMS request failed: {e}")
+
+    return parse_sld_styles(resp.content)

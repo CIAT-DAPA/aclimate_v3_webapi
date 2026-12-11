@@ -351,3 +351,57 @@ clipped by that administrative area.
 | `422` | `layer` or `description` missing or empty |
 | `500` | GeoServer credentials not configured or unexpected error |
 | `502` | GeoServer is not available or returned an error |
+
+### `GET /geoserver/styles-layers`
+
+Returns the styles that a GeoServer layer has, with their color maps. It uses the same `workspace`
+and `store` as `/geoserver/point-data` and `/geoserver/polygon-data`.
+
+| Parameter | Description |
+|---|---|
+| `workspace` | Geoserver workspace (e.g. `climate_historical_monthly`) |
+| `store` | Geoserver store/mosaic (e.g. `climate_historical_monthly_ni_prec`) |
+
+```bash
+curl -G "http://localhost:8000/geoserver/styles-layers" \
+  -H "Authorization: Bearer <access_token>" \
+  --data-urlencode "workspace=climate_historical_monthly" \
+  --data-urlencode "store=climate_historical_monthly_ni_prec"
+```
+
+```json
+{
+  "workspace": "climate_historical_monthly",
+  "store": "climate_historical_monthly_ni_prec",
+  "styles": [
+    {
+      "name": "prec_monthly",
+      "title": "Monthly precipitation",
+      "is_default": true,
+      "color_map_type": "ramp",
+      "color_map": [
+        { "color": "#ffffcc", "quantity": 0.0, "label": "0", "opacity": 0.0 },
+        { "color": "#41b6c4", "quantity": 100.0, "label": "100", "opacity": 1.0 },
+        { "color": "#253494", "quantity": 400.0, "label": "400", "opacity": 1.0 }
+      ]
+    }
+  ]
+}
+```
+
+- The default style of the layer is always the first one and has `"is_default": true`.
+- `name` is the value to send as `STYLES` in WMS requests to draw the layer with that style.
+- `color_map` has the breaks needed to draw a legend. `color_map_type` says how to apply them:
+  `ramp` (gradient between breaks), `intervals` (one flat color per range) or `values` (exact values).
+- Styles without a color map (e.g. the styles of vector layers) have an empty `color_map` and a
+  `null` `color_map_type`. A break whose value is an expression instead of a number has a `null`
+  `quantity`.
+- The styles are read from GeoServer with a WMS `GetStyles` request.
+
+| Status | When |
+|---|---|
+| `200` | Styles of the layer |
+| `404` | The workspace or the layer does not exist in GeoServer |
+| `422` | `workspace` or `store` missing or empty |
+| `500` | GeoServer credentials not configured or unexpected error |
+| `502` | GeoServer is not available or returned an error |
