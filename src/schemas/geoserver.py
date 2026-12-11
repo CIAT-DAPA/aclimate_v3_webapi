@@ -202,6 +202,90 @@ class PolygonDataRequest(BaseModel):
     )
 
 
+class ColorMapEntry(BaseModel):
+    """
+    Break of the color map of a style.
+
+    - color: Color in hexadecimal format (e.g. "#41b6c4").
+    - quantity: Raster value where the color applies. None when the style does not define a number.
+    - label: Text of the break for the legend.
+    - opacity: Opacity from 0 (transparent) to 1 (opaque). None when the style does not define it.
+    """
+    color: str
+    quantity: Optional[float] = None
+    label: Optional[str] = None
+    opacity: Optional[float] = None
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "color": "#41b6c4",
+                "quantity": 100.0,
+                "label": "100",
+                "opacity": 1.0
+            }
+        },
+    )
+
+
+class LayerStyle(BaseModel):
+    """
+    Style associated with a GeoServer layer.
+
+    - name: Style name (the value to send as STYLES in WMS requests).
+    - title: Human readable title of the style.
+    - is_default: True for the default style of the layer.
+    - color_map_type: How the color map is applied: "ramp" (gradient between breaks),
+      "intervals" (one flat color per range) or "values" (exact values).
+      None when the style has no color map.
+    - color_map: Breaks of the color map, empty when the style does not define one.
+    """
+    name: str
+    title: Optional[str] = None
+    is_default: bool = False
+    color_map_type: Optional[str] = None
+    color_map: List[ColorMapEntry] = []
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "name": "prec_monthly",
+                "title": "Monthly precipitation",
+                "is_default": True,
+                "color_map_type": "ramp",
+                "color_map": [
+                    {"color": "#ffffcc", "quantity": 0.0, "label": "0", "opacity": 1.0},
+                    {"color": "#41b6c4", "quantity": 100.0, "label": "100", "opacity": 1.0},
+                    {"color": "#253494", "quantity": 400.0, "label": "400", "opacity": 1.0}
+                ]
+            }
+        },
+    )
+
+
+class LayerStylesResponse(BaseModel):
+    """
+    Response of /geoserver/styles-layers: the styles of a layer.
+
+    - workspace: Geoserver workspace of the layer.
+    - store: Geoserver store/mosaic (layer name).
+    - styles: Styles associated with the layer, the default one first.
+    """
+    workspace: str
+    store: str
+    styles: List[LayerStyle]
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "workspace": "climate_historical_monthly",
+                "store": "climate_historical_monthly_ni_prec",
+                "styles": [LayerStyle.model_config["json_schema_extra"]["example"]]
+            }
+        },
+    )
+
+
 class AdminAreaLayer(BaseModel):
     """
     Layer with administrative areas available in GeoServer.
